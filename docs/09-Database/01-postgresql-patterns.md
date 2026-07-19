@@ -1,7 +1,7 @@
 # PostgreSQL Patterns for Production
 
 > **Category:** Database
-> **Version:** 1.0.0
+> **Version:** 1.1.0
 > **Level:** Staff Engineer
 
 ---
@@ -621,6 +621,48 @@ pg_basebackup -h localhost -U replication -D /backup/pg_base \
 # RDS/Cloud: managed snapshots
 # AWS RDS: automated daily snapshots + transaction log archiving → PITR with 5-min granularity
 ```
+
+### Anti-Pattern: A Docker Named Volume Is Not a Backup
+
+```bash
+# WRONG — this is durability, not a backup
+docker run -v pgdata:/var/lib/postgresql/data postgres:17
+
+# The volume survives `docker rm <container>`, but not:
+#   - `docker volume rm pgdata` (one command, no confirmation prompt without -f... and
+#      plenty of people script `-f` into cleanup jobs)
+#   - host disk failure or a cloud/VPS provider incident
+#   - a bad migration that silently corrupts data — the volume persists the corruption
+#     just as durably as it would have persisted good data
+#   - `docker compose down -v` run out of muscle memory in the wrong directory
+```
+
+Minimum viable backup for a small, self-hosted Postgres container with no managed RDS/PITR available: a scheduled `pg_dump` to a path *outside* the container's own volume, with retention, and — the step most setups skip — a periodic restore drill. An untested backup is a hypothesis, not a backup.
+
+```bash
+#!/bin/bash
+# /root/backup-<db>.sh — scheduled via the host crontab, not from inside the container
+set -euo pipefail
+BACKUP_DIR=/root/backups
+mkdir -p "$BACKUP_DIR"
+docker exec -e PGPASSWORD="$POSTGRES_PASSWORD" <container> \
+  pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB" > "$BACKUP_DIR/$(date +%Y%m%d_%H%M%S).dump"
+find "$BACKUP_DIR" -name '*.dump' -mtime +14 -delete   # 14-day retention
+```
+
+```cron
+# crontab -e
+0 3 * * * /root/backup-<db>.sh >> /root/backups/backup.log 2>&1
+```
+
+**Restore drill — do this once at setup, then on a recurring schedule, not "when disaster strikes":**
+
+```bash
+docker exec -e PGPASSWORD="$POSTGRES_PASSWORD" <container> \
+  pg_restore -U "$POSTGRES_USER" -d template1 --clean --create "$BACKUP_DIR/latest.dump"
+```
+
+If this fails the first time it's actually needed, the backup schedule was theater, not a backup. The dump-and-retain loop above still leaves every copy on the same disk as the live database — durable against container and application mistakes, not against disk or VM loss. Shipping the dump off-host (`scp` to a second machine, or object storage) is the next increment once the local loop is proven to work.
 
 ---
 

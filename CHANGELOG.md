@@ -6,6 +6,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.2.0] — 2026-07-19
+
+### Added
+- `docs/12-API/01-api-design.md` (v1.1.0) — Edge-layer (reverse proxy) rate limiting subsection under Rate Limiting: Traefik token-bucket example, and why fixed-window limits mis-fire on legitimate high-frequency traffic like debounced form autosave.
+- `docs/09-Database/01-postgresql-patterns.md` (v1.1.0) — "A Docker Named Volume Is Not a Backup" anti-pattern under Backup and Recovery: cron + `pg_dump` + retention for self-hosted containers with no managed PITR, plus the restore-drill step most setups skip.
+
 ## [0.1.0] — 2026-06-27
 
 ### Added
