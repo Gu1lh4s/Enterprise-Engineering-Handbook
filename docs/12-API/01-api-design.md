@@ -1,7 +1,7 @@
 # API Design
 
 > **Category:** API
-> **Version:** 1.0.0
+> **Version:** 1.1.0
 > **Level:** Staff Engineer
 
 ---
@@ -353,6 +353,26 @@ function rateLimiter() {
   }
 }
 ```
+
+### Edge-Layer Rate Limiting (Reverse Proxy)
+
+Application-level rate limiting (above) requires a request to reach the app process first — fine for authenticated APIs, but a gap for **public, unauthenticated intake endpoints**: contact forms, webhooks, low-code automation targets (n8n, Zapier, Make). There is no user tier to key off, and a flood reaches the app/database before any app-level check runs. Put the limit at the reverse proxy so abusive traffic never gets that far.
+
+Traefik example (Docker labels), protecting a webhook that receives debounced form-autosave traffic:
+
+```yaml
+labels:
+  - traefik.http.middlewares.form-intake-ratelimit.ratelimit.average=1
+  - traefik.http.middlewares.form-intake-ratelimit.ratelimit.burst=30
+  - traefik.http.middlewares.form-intake-ratelimit.ratelimit.period=1s
+  - traefik.http.routers.webhook-router.middlewares=form-intake-ratelimit@docker
+```
+
+**Characterize legitimate traffic before picking numbers.** A naive "10 requests/min feels reasonable" limit breaks real usage patterns that aren't obviously bursty. Case in point: a lead-capture form that auto-saves a draft on every `input` event via an 800–900ms debounce produces a *legitimate* sustained rate of roughly 1 request/second per active visitor while they are typing — above what a hand-picked "reasonable" fixed-window limit usually allows, and enough to get a real, actively-engaged visitor throttled mid-form.
+
+Traefik's `ratelimit` middleware is a token bucket (backed by `golang.org/x/time/rate`), not a fixed window: `average` is the sustained refill rate, `burst` is the bucket size that absorbs short spikes above it. `average=1, period=1s, burst=30` lets one legitimate typing session run indefinitely without ever being throttled, while a scripted flood exhausts the 30-request burst almost immediately and is then capped to ~1 req/s — a materially different outcome from a fixed "N requests per minute" window, which has no concept of a token bucket and would throttle the real user's session once the window's count is exhausted, with no smooth refill.
+
+Reference: [Traefik RateLimit middleware](https://doc.traefik.io/traefik/middlewares/http/ratelimit/) — documents the token bucket semantics and the `average`/`burst`/`period` parameters.
 
 ---
 
